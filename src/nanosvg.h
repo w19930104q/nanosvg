@@ -2247,8 +2247,14 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args, 
 	dx = x1 - x2;
 	dy = y1 - y2;
 	d = sqrtf(dx*dx + dy*dy);
-	if (d < 1e-6f || rx < 1e-6f || ry < 1e-6f) {
-		// The arc degenerates to a line
+	if (d < 1e-12f || rx < 1e-6f || ry < 1e-6f) {
+		if (d < 1e-12f) {
+			// Endpoints coincide: per SVG spec, omit the arc segment
+			*cpx = x2;
+			*cpy = y2;
+			return;
+		}
+		// Radii too small: the arc degenerates to a line
 		nsvg__lineTo(p, x2, y2);
 		*cpx = x2;
 		*cpy = y2;
@@ -2296,10 +2302,20 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args, 
 //	if (vecrat(ux,uy,vx,vy) <= -1.0f) da = NSVG_PI;
 //	if (vecrat(ux,uy,vx,vy) >= 1.0f) da = 0;
 
-	if (fs == 0 && da > 0)
-		da -= 2 * NSVG_PI;
-	else if (fs == 1 && da < 0)
-		da += 2 * NSVG_PI;
+	// When endpoints are nearly coincident, the center calculation becomes
+	// numerically unstable and da may be close to 0 instead of the correct
+	// full-circle value. Force da based on the arc flags.
+	if (d < 1e-5f && rx >= 1e-6f && ry >= 1e-6f) {
+		if (fa == 1)
+			da = (fs == 1 ? 2.0f * NSVG_PI : -2.0f * NSVG_PI);
+		else
+			da = 0.0f;
+	} else {
+		if (fs == 0 && da > 0)
+			da -= 2 * NSVG_PI;
+		else if (fs == 1 && da < 0)
+			da += 2 * NSVG_PI;
+	}
 
 	// Approximate the arc using cubic spline segments.
 	t[0] = cosrx; t[1] = sinrx;
@@ -2309,6 +2325,11 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args, 
 	// Split arc into max 90 degree segments.
 	// The loop assumes an iteration per end point (including start and end), this +1.
 	ndivs = (int)(fabsf(da) / (NSVG_PI*0.5f) + 1.0f);
+	if (ndivs < 1 || fabsf(da) < 1e-12f) {
+		*cpx = x2;
+		*cpy = y2;
+		return;
+	}
 	hda = (da / (float)ndivs) / 2.0f;
 	// Fix for ticket #179: division by 0: avoid cotangens around 0 (infinite)
 	if ((hda < 1e-3f) && (hda > -1e-3f))
@@ -2452,6 +2473,7 @@ static void nsvg__parsePath(NSVGparser* p, const char** attr)
 				} else if (initPoint == 0) {
 					// Do not allow other commands until initial point has been set (moveTo called once).
 					cmd = '\0';
+					nargs = 0;
 				}
 				if (cmd == 'Z' || cmd == 'z') {
 					closedFlag = 1;
@@ -2467,9 +2489,9 @@ static void nsvg__parsePath(NSVGparser* p, const char** attr)
 					nsvg__resetPath(p);
 					nsvg__moveTo(p, cpx, cpy);
 					closedFlag = 0;
-					nargs = 0;
 				}
 				rargs = nsvg__getArgsPerElement(cmd);
+				nargs = 0;
 				if (rargs == -1) {
 					// Command not recognized
 					cmd = '\0';
