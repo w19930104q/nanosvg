@@ -897,22 +897,32 @@ static void nsvg__fillScanline(unsigned char* scanline, int len, int x0, int x1,
 {
 	int i = x0 >> NSVG__FIXSHIFT;
 	int j = x1 >> NSVG__FIXSHIFT;
-	if (i < *xmin) *xmin = i;
-	if (j > *xmax) *xmax = j;
 	if (i < len && j >= 0) {
 		if (i == j) {
 			// x0,x1 are the same pixel, so compute combined coverage
 			scanline[i] = (unsigned char)(scanline[i] + ((x1 - x0) * maxWeight >> NSVG__FIXSHIFT));
+			if (i < *xmin) *xmin = i;
+			if (i > *xmax) *xmax = i;
 		} else {
-			if (i >= 0) // add antialiasing for x0
+			int first, last;
+			if (i >= 0) {// add antialiasing for x0
 				scanline[i] = (unsigned char)(scanline[i] + (((NSVG__FIX - (x0 & NSVG__FIXMASK)) * maxWeight) >> NSVG__FIXSHIFT));
-			else
+				first = i;
+			} else {
 				i = -1; // clip
+				first = 0;
+			}
 
-			if (j < len) // add antialiasing for x1
+			if (j < len) {// add antialiasing for x1
 				scanline[j] = (unsigned char)(scanline[j] + (((x1 & NSVG__FIXMASK) * maxWeight) >> NSVG__FIXSHIFT));
-			else
+				last = j;
+			} else {
 				j = len; // clip
+				last = len - 1;
+			}
+
+			if (first < *xmin) *xmin = first;
+			if (last > *xmax) *xmax = last;
 
 			for (++i; i < j; ++i) // fill pixels between x0 and x1
 				scanline[i] = (unsigned char)(scanline[i] + maxWeight);
